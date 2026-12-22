@@ -1,0 +1,84 @@
+{
+  "schema": "pixelmug.provider.v1",
+  "id": "radar.flights",
+  "display_name": "Radar flight tracker",
+  "version": "0.2.0",
+  "data_classification": "public",
+  "output": {
+    "kind": "rgb888",
+    "width": 32,
+    "height": 16
+  },
+  "input_events": [
+    "radar.pick",
+    "radar.nearest",
+    "radar.closer",
+    "radar.wider"
+  ],
+  "capabilities": [],
+  "default_enabled": false,
+  "description": "Aircraft around you on a small radar screen. Not for navigation.",
+  "category": "Live information",
+  "controls": [
+    {
+      "name": "radar.pick",
+      "label": "Another plane",
+      "kind": "button",
+      "data": {}
+    },
+    {
+      "name": "radar.nearest",
+      "label": "Nearest plane",
+      "kind": "button",
+      "data": {}
+    },
+    {
+      "name": "radar.closer",
+      "label": "Zoom in",
+      "kind": "button",
+      "data": {}
+    },
+    {
+      "name": "radar.wider",
+      "label": "Zoom out",
+      "kind": "button",
+      "data": {}
+    }
+  ],
+  "settings": [
+    {
+      "name": "source",
+      "label": "Aircraft",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "simulated",
+          "label": "Made-up aircraft"
+        },
+        {
+          "value": "live",
+          "label": "Live aircraft near you"
+        }
+      ],
+      "default": "simulated",
+      "help": "Live aircraft come from adsb.lol and need your place."
+    },
+    {
+      "name": "latitude",
+      "label": "Latitude",
+      "kind": "number",
+      "min": -9000,
+      "max": 9000,
+      "decimals": 2,
+      "help": "Two decimal places, about 1 km. Sent to adsb.lol only while Radar is open."
+    },
+    {
+      "name": "longitude",
+      "label": "Longitude",
+      "kind": "number",
+      "min": -18000,
+      "max": 18000,
+      "decimals": 2
+    }
+  ]
+}

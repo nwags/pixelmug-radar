@@ -1,0 +1,12 @@
+# Connection files and keys made while an app runs
+*-runtime/
+provider-connection.json
+*.pem
+*.key
+.env
+.env.*
+
+# Python
+__pycache__/
+.venv/
+*.log

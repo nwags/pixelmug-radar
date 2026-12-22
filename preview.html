@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App preview</title>
+<style nonce="NONCE">
+:root { color-scheme: dark; --bg: #14171a; --panel: #1d2226; --line: #343b41; --text: #eef1f2; --soft: #a9b3ba; --accent: #f2c14e; --bad: #ff9d8a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 1000px; margin: 0 auto; padding: 28px 20px 48px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 0 0 10px; }
+p { margin: 0; }
+.soft { color: var(--soft); }
+#screen { display: block; width: 100%; height: auto; margin: 22px 0 8px; border: 0; border-radius: 14px; background: #000; cursor: pointer; padding: 0; }
+#screen canvas { display: block; width: 100%; height: auto; border-radius: 14px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button.act, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 14px; min-height: 42px; }
+button.act:hover, select:hover { border-color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+label { display: inline-flex; gap: 8px; align-items: center; }
+#controls { margin: 20px 0 28px; }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 28px; border-top: 1px solid var(--line); padding-top: 22px; }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+ul { margin: 0; padding-left: 20px; }
+#problem { display: none; margin: 18px 0 0; padding: 14px 16px; border: 1px solid var(--bad); border-radius: 8px; }
+#problem.on { display: block; }
+#problem p { color: var(--bad); margin-bottom: 10px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="name"></h1>
+  <p class="soft" id="about"></p>
+  <button id="screen" aria-label="Mug screen. Press to tap the mug."><canvas id="pixels" width="1024" height="512"></canvas></button>
+  <p class="soft" id="tap"></p>
+  <div id="problem" role="alert"><p id="why"></p><div class="row"><button class="act" id="restart">Restart the app</button><span class="soft">Changed the code? Stop preview.py and start it again.</span></div></div>
+  <div class="row" id="controls"></div>
+  <div class="columns">
+    <section><h2 id="title">Text</h2><pre id="body" class="soft"></pre></section>
+    <section><h2>Voice commands</h2><ul id="phrases"></ul><ul id="warnings"></ul></section>
+    <section><h2>Status</h2><p class="soft" id="status"></p><p class="soft" id="speed"></p></section>
+  </div>
+</main>
+<script nonce="NONCE">
+'use strict';
+const data = "PREVIEW_DATA";
+const $ = id => document.getElementById(id);
+const brush = $('pixels').getContext('2d');
+let stopped = false, busy = Promise.resolve(), position = 0;
+
+function draw(pixels) {
+  brush.fillStyle = '#000';
+  brush.fillRect(0, 0, 1024, 512);
+  pixels.forEach((color, i) => {
+    brush.fillStyle = color ? '#' + color.toString(16).padStart(6, '0') : '#0d0f11';
+    brush.beginPath();
+    brush.roundRect((i % 32) * 32 + 3, Math.floor(i / 32) * 32 + 3, 26, 26, 7);
+    brush.fill();
+  });
+}
+function problem(text) {
+  stopped = Boolean(text);
+  $('problem').classList.toggle('on', stopped);
+  $('why').textContent = text || '';
+}
+function show(result) {
+  if (result.problem) return problem(result.problem);
+  problem('');
+  const frame = result.frame;
+  draw(frame.content.pixels);
+  $('title').textContent = frame.text ? frame.text.title : 'Text';
+  $('body').textContent = frame.text ? frame.text.body : 'This app sends no text.';
+  $('status').textContent = frame.status.state + ': ' + frame.status.summary;
+  $('speed').textContent = result.slow ? 'Drawing took up to ' + result.slow + ' ms. Over 100 ms looks jerky on the mug.' : '';
+}
+function send(path, body) {  // One request at a time, as on the mug.
+  busy = busy.then(async () => {
+    try {
+      const answer = await fetch(path, { method: 'POST', body: JSON.stringify(body || {}), headers: { 'X-Preview-Token': data.token } });
+      if (!answer.ok) throw new Error();
+      show(await answer.json());
+    } catch { problem('The preview has stopped. Start preview.py again, then open its new address.'); }
+  });
+  return busy;
+}
+function button(label, press) {
+  const item = document.createElement('button');
+  item.className = 'act'; item.textContent = label; item.onclick = press;
+  return item;
+}
+const manifest = data.manifest, controls = manifest.controls || [], first = controls[0];
+document.title = manifest.display_name + ' preview';
+$('name').textContent = manifest.display_name;
+$('about').textContent = manifest.description || '';
+for (const control of controls) {
+  if (control.kind === 'button') {
+    $('controls').append(button(control.label, () => send('/press', { name: control.name, data: control.data })));
+  } else {
+    const label = document.createElement('label'), list = document.createElement('select');
+    label.append(control.label, list);
+    control.options.forEach((option, i) => list.add(new Option(option.label, i)));
+    list.onchange = () => send('/press', { name: control.name, data: control.options[list.value].data });
+    $('controls').append(label);
+  }
+}
+if ((manifest.capabilities || []).includes('motion')) {
+  // Motion apps: the arrow keys stand in for tilting the mug. Right tips the rim to the right,
+  // up leans the top toward you, Home holds it level. The values match what the mug sends.
+  let roll = 0, lean = 0, waiting = false;
+  const hint = document.createElement('p');
+  hint.textContent = 'Tilt the mug with the arrow keys; Home holds it level.';
+  $('controls').after(hint);
+  const tilt = () => {
+    if (waiting) return;
+    waiting = true;
+    const r = roll * Math.PI / 180, l = lean * Math.PI / 180, c = Math.cos(l);
+    send('/press', { name: 'motion', data: { x: -Math.round(1000 * Math.sin(r) * c), y: Math.round(1000 * Math.cos(r) * c), z: -Math.round(1000 * Math.sin(l)) } })
+      .then(() => { waiting = false; });
+  };
+  document.addEventListener('keydown', event => {
+    const step = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, 10], ArrowDown: [0, -10] }[event.key];
+    if (!step && event.key !== 'Home') return;
+    event.preventDefault();
+    if (step) { roll = Math.max(-60, Math.min(60, roll + step[0])); lean = Math.max(-60, Math.min(60, lean + step[1])); }
+    else roll = lean = 0;
+    tilt();
+  });
+  setInterval(() => { if (roll || lean) tilt(); }, 150);  // Keep sending while tipped, as the mug does.
+}
+$('tap').textContent = !first ? 'This app has no controls, so a tap does nothing.'
+  : 'Click the screen to tap the mug: ' + (first.kind === 'button' ? first.label : 'next ' + first.label.toLowerCase()) + '.';
+$('screen').onclick = () => {
+  if (!first) return;
+  const choice = first.kind === 'button' ? first : first.options[position++ % first.options.length];
+  send('/press', { name: first.name, data: choice.data });
+};
+for (const [id, items] of [['phrases', data.phrases], ['warnings', data.warnings]]) {
+  for (const text of items) {
+    const item = document.createElement('li');
+    item.textContent = id === 'phrases' ? '“' + text + '”' : 'Check: ' + text;
+    $(id).append(item);
+  }
+}
+$('restart').onclick = () => send('/restart');
+(async function loop() {
+  const began = performance.now();
+  if (!stopped) await send('/frame');
+  setTimeout(loop, Math.max(10, 100 - (performance.now() - began)));
+})();
+</script>
+</body>
+</html>
