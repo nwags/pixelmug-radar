@@ -9,6 +9,8 @@ the first answer.
 
 Request:  {"path": "/v1/manifest"} or {"path": "/v1/start", "body": {...}}
           {"path": "/v1/settings"} reads settings; with a body it changes them
+          {"path": "/v1/secrets", "body": {"values": {...}}} hands the app its secrets (never stored)
+          {"path": "/v1/relay", "body": {"relay": {"url", "key"} or null}} hands a contacts app its relay key (D80)
 Answer:   {"ok": true, "body": {...}} or {"ok": false, "status": 409}
 """
 import os
@@ -16,9 +18,9 @@ import sys
 import threading
 
 from provider_contract import MAX_MESSAGE_BYTES, ValidationError, decode_json, encode_json, exact_keys
-from provider_runtime import ProviderRefused, ProviderRuntime
+from provider_runtime import MAX_LIVE_SECONDS, ProviderRefused, ProviderRuntime
 
-PATHS = ("/v1/manifest", "/v1/start", "/v1/frame", "/v1/event", "/v1/stop", "/v1/settings")
+PATHS = ("/v1/manifest", "/v1/start", "/v1/frame", "/v1/event", "/v1/stop", "/v1/settings", "/v1/secrets", "/v1/relay")
 OWNER = "pipe"  # The only owner a piped session can have.
 
 
@@ -67,7 +69,11 @@ def serve(provider, *, source=None, sink=None):
                     body = runtime.dispatch("POST" if "body" in request else "GET", path, request.get("body"), OWNER)
                 else:
                     body = runtime.dispatch("POST", path, request.get("body"), OWNER)
-                _answer(sink, {"ok": True, "body": body})
+                answer = {"ok": True, "body": body}
+                # An older launcher requires the original exact two-key envelope.
+                if path == "/v1/manifest" and os.environ.get("PIXELMUG_LIVE_V1") == "1":
+                    answer["max_live_seconds"] = MAX_LIVE_SECONDS
+                _answer(sink, answer)
             except ProviderRefused as refused:
                 _answer(sink, {"ok": False, "status": refused.status})
             except ValidationError:

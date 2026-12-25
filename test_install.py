@@ -21,7 +21,21 @@ class InstallTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.apps = Path(folder.name) / "apps"
-        self.env = {**os.environ, "HOME": folder.name, "PIXELMUG_APPS_DIR": str(self.apps)}
+        self.env = {**os.environ, "HOME": folder.name, "PIXELMUG_APPS_DIR": str(self.apps),
+                    "PIXELMUG_DATA_DIR": str(Path(folder.name) / "data")}
+        self.env.pop("PIXELMUG_LIVE_V1", None)
+
+    def test_another_checkout_cannot_replace_or_remove_a_registration(self):
+        self.apps.mkdir()
+        ident = json.loads((PROJECT / "provider-manifest.json").read_text())["id"]
+        path = self.apps / (ident + ".json")
+        before = json.dumps({"format": 1, "id": ident, "app_dir": str(self.apps / "other")})
+        path.write_text(before)
+        for args in (["--publisher", "Test"], ["--remove"]):
+            result = run(["install_app.py", *args], self.env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"another project", result.stderr)
+            self.assertEqual(path.read_text(), before)
 
     def test_the_voice_check_runs_as_a_script(self):
         result = run(["check_voice.py"], self.env)

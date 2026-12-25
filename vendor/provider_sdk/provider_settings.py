@@ -62,6 +62,15 @@ def choice(name, label, options, *, default=None, help=None):
                   default=options[0]["value"] if default is None and options else default)
 
 
+def secret(name, label, *, help=None):
+    """A secret for the manifest's "secrets" list, such as a bot token (D73). Not a setting: PMC keeps it in
+    the computer's keyring and the app receives it in apply_secrets(values) each time it starts."""
+    field = {"name": name, "label": label}
+    if help is not None:
+        field["help"] = help
+    return field
+
+
 def readable(values, settings):
     """Stored values as your app sees them: scaled numbers become ordinary numbers."""
     result = {}

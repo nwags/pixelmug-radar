@@ -17,7 +17,16 @@ _ID = re.compile(r"[a-z][a-z0-9.-]{2,63}\Z")
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _SESSION = re.compile(r"[0-9a-f]{32}\Z")
 MAX_SETTINGS = 8
-CAPABILITIES = ("motion",)  # Motion: the mug's tilt while the app is open on it (D64).
+VOICE_NAME = re.compile(r"[a-z]+(?: [a-z]+){0,2}\Z")
+CAPABILITIES = ("motion", "pointer", "speech", "contacts")  # Motion: the mug's tilt (D64). Pointer: clicks on the
+# app's picture in PMC (D68). Speech: phrases made of the app's own words while it is open on the mug (D70).
+# Contacts (SDK 0.10.0, D80): the owner's PixelMug relay contacts, through a key PMC makes for this app alone.
+RELAY_URL = re.compile(r"(https://[a-z0-9.-]+(:[0-9]{1,5})?|http://127\.0\.0\.1:[0-9]{1,5})\Z")
+RELAY_KEY = re.compile(r"[A-Za-z0-9_-]{30,100}\Z")
+LIGHT_PLACES = ("bottom", "corner")  # Where the mug shows that it is listening (D69).
+SPEECH_WORD = re.compile(r"[a-z]{1,16}\Z")
+MAX_SPEECH_WORDS = 64
+MAX_SPOKEN = 8
 MOTION_LIMIT = 8000         # Thousandths of g; the sensor's range is +-8 g.
 NUMBER_LIMIT = 10 ** 12
 _NETWORKS = tuple(ipaddress.IPv4Network(value) for value in (
@@ -129,20 +138,29 @@ def _canonical(data):
                       sort_keys=True, separators=(",", ":"))
 
 
+def validate_provider_id(value):
+    """Keep all manifest IDs and descriptor file names in the same namespace."""
+    if type(value) is not str or _ID.fullmatch(value) is None:
+        raise ValidationError("invalid provider identifier")
+    return value
+
+
 def validate_manifest(manifest):
     required = ("schema", "id", "display_name", "version", "data_classification",
                 "output", "input_events", "capabilities", "default_enabled")
-    exact_keys(manifest, required, ("description", "category", "controls", "settings"))
+    exact_keys(manifest, required, ("description", "category", "controls", "settings", "voice_names",
+                                    "listening_light", "speech_words", "secrets"))
     if manifest["schema"] != "pixelmug.provider.v1":
         raise ValidationError("unsupported manifest schema")
-    if type(manifest["id"]) is not str or _ID.fullmatch(manifest["id"]) is None:
-        raise ValidationError("invalid provider identifier")
+    validate_provider_id(manifest["id"])
     bounded_text(manifest["display_name"], 80, minimum=1)
     version = manifest["version"]
     if (type(version) is not str
             or re.fullmatch(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", version) is None):
         raise ValidationError("invalid provider version")
-    if manifest["data_classification"] not in ("public", "synthetic"):
+    # D72: "personal" is for apps that carry people's messages: PMC never logs it and sends it to the mug
+    # only over the encrypted link.
+    if manifest["data_classification"] not in ("public", "synthetic", "personal"):
         raise ValidationError("unsupported data classification")
     validate_surface(manifest["output"])
     events = manifest["input_events"]
@@ -150,8 +168,8 @@ def validate_manifest(manifest):
             or any(type(name) is not str or _EVENT.fullmatch(name) is None for name in events)
             or len(set(events)) != len(events)):
         raise ValidationError("invalid input event names")
-    if "motion" in events:
-        raise ValidationError("motion is a capability, not an input event")
+    if "motion" in events or "pointer" in events or "speech" in events:
+        raise ValidationError("motion, pointer and speech are capabilities, not input events")
     capabilities = manifest["capabilities"]
     if (type(capabilities) is not list or len(set(map(str, capabilities))) != len(capabilities)
             or any(type(name) is not str or name not in CAPABILITIES for name in capabilities)):
@@ -190,8 +208,77 @@ def validate_manifest(manifest):
         bounded_text(control["label"], 80, minimum=1)
     if "settings" in manifest:
         validate_settings(manifest["settings"])
+    if "voice_names" in manifest:
+        # Words people can say to open the app: "open <name>". Plain English words the mug's
+        # voice model knows work best; PMC shows on the app's card which one it understood.
+        names = manifest["voice_names"]
+        if (type(names) is not list or not 1 <= len(names) <= 3 or len(set(map(str, names))) != len(names)
+                or any(type(n) is not str or not 3 <= len(n) <= 30 or VOICE_NAME.fullmatch(n) is None for n in names)):
+            raise ValidationError("invalid voice names")
+    if "listening_light" in manifest and manifest["listening_light"] not in LIGHT_PLACES:
+        # Where the mug shows its listening light while this app is open: "bottom" or "corner"
+        # (top right). Elsewhere the owner's choice applies.
+        raise ValidationError("invalid listening light place")
+    if ("speech" in manifest["capabilities"]) != ("speech_words" in manifest):
+        raise ValidationError("speech needs speech_words, and speech_words needs speech")
+    if "speech_words" in manifest:
+        # The words PMC listens for while the app is open on the mug, such as chess moves. A phrase
+        # made only of these words, which is not one of the app's buttons, reaches the app as a
+        # "speech" event. The app never receives other speech.
+        words = manifest["speech_words"]
+        if (type(words) is not list or not 1 <= len(words) <= MAX_SPEECH_WORDS
+                or len(set(map(str, words))) != len(words)
+                or any(type(w) is not str or SPEECH_WORD.fullmatch(w) is None for w in words)):
+            raise ValidationError("invalid speech words")
+    if "secrets" in manifest:
+        validate_secret_fields(manifest["secrets"])
     encode_json(manifest, MAX_MANIFEST_BYTES)
     return deepcopy(manifest)
+
+
+SECRET_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}\Z")
+MAX_SECRET_LENGTH = 4096
+
+
+def validate_secret_fields(fields):
+    """D73: secrets such as a bot token. The owner types them into PMC, which keeps them in the computer's
+    keyring and passes them to the app only while it runs; they never enter settings.json."""
+    if type(fields) is not list or not 1 <= len(fields) <= 4:
+        raise ValidationError("invalid secrets")
+    names = set()
+    for field in fields:
+        if type(field) is not dict:
+            raise ValidationError("invalid secret")
+        exact_keys(field, ("name", "label"), ("help",))
+        if type(field["name"]) is not str or SECRET_NAME.fullmatch(field["name"]) is None or field["name"] in names:
+            raise ValidationError("invalid secret name")
+        names.add(field["name"])
+        bounded_text(field["label"], 40, minimum=1)
+        if "help" in field:
+            bounded_text(field["help"], 200, minimum=1)
+
+
+def validate_relay_values(values):
+    """D80: what PMC hands an app with the contacts capability: the relay's address and a key for this app alone,
+    or None when the owner has not joined a relay in PMC."""
+    if values is None:
+        return None
+    if (type(values) is not dict or set(values) != {"url", "key"} or type(values["url"]) is not str
+            or RELAY_URL.match(values["url"]) is None or type(values["key"]) is not str
+            or RELAY_KEY.match(values["key"]) is None):
+        raise ValidationError("invalid relay values")
+    return {"url": values["url"], "key": values["key"]}
+
+
+def validate_secret_values(values, fields):
+    """A value for each declared secret: text of 1 to 4096 characters, or None when it is not set."""
+    if type(values) is not dict or set(values) != {f["name"] for f in fields}:
+        raise ValidationError("invalid secret values")
+    for value in values.values():
+        if value is not None and (type(value) is not str or not 1 <= len(value) <= MAX_SECRET_LENGTH
+                                  or any(ord(c) < 32 for c in value)):
+            raise ValidationError("invalid secret value")
+    return dict(values)
 
 
 def validate_settings(settings):
@@ -285,6 +372,24 @@ def validate_event(event, manifest):
         exact_keys(event["data"], ("x", "y", "z"))
         for axis in ("x", "y", "z"):
             safe_int(event["data"][axis], -MOTION_LIMIT, MOTION_LIMIT)
+        return deepcopy(event)
+    if event["name"] == "pointer":
+        # A click on the app's picture in PMC, as the pixel clicked: x from the left, y from the top.
+        if "pointer" not in manifest["capabilities"]:
+            raise ValidationError("this app did not ask for pointer")
+        exact_keys(event["data"], ("x", "y"))
+        safe_int(event["data"]["x"], 0, manifest["output"]["width"] - 1)
+        safe_int(event["data"]["y"], 0, manifest["output"]["height"] - 1)
+        return deepcopy(event)
+    if event["name"] == "speech":
+        # A phrase the mug heard, as its words in order, every one from the app's speech_words.
+        if "speech" not in manifest["capabilities"]:
+            raise ValidationError("this app did not ask for speech")
+        exact_keys(event["data"], ("words",))
+        words = event["data"]["words"]
+        if (type(words) is not list or not 1 <= len(words) <= MAX_SPOKEN
+                or any(type(w) is not str or w not in manifest["speech_words"] for w in words)):
+            raise ValidationError("invalid speech event")
         return deepcopy(event)
     if type(event["name"]) is not str or event["name"] not in manifest["input_events"]:
         raise ValidationError("unsupported provider event")

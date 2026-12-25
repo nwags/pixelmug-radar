@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 PACKAGE = "pixelmug-provider-kit"
-VERSION = "0.5.0"
+VERSION = "0.11.1"
 CORE_FILES = ("provider_contract.py", "provider_runtime.py", "provider_server.py", "provider_pipe.py", "app_descriptor.py", "provider_settings.py")
 _FIELDS = {"schema", "package", "version", "experimental", "canonical_path", "files"}
 
@@ -55,7 +55,17 @@ def verify_sdk(project_root):
     except (ValueError, UnicodeError):
         raise ValueError("invalid SDK pin") from None
     validate_record(record, "pixelmug.provider-sdk-pin.v1")
-    return verify_files(root / "vendor" / "provider_sdk", record)
+    vendor = root / "vendor"
+    directory = vendor / "provider_sdk"
+    if vendor.is_symlink():
+        raise ValueError("unexpected SDK directory link")
+    verify_files(directory, record)
+    for item in directory.iterdir():
+        if item.name == "__pycache__" and item.is_dir() and not item.is_symlink():
+            continue
+        if item.name not in CORE_FILES:
+            raise ValueError("unexpected file or package in vendored SDK")
+    return directory
 
 
 if __name__ == "__main__":

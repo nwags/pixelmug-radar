@@ -27,10 +27,16 @@ if __name__ == "__main__":
     group.add_argument("--publisher", help="your name or organization, shown to people when they allow the app")
     group.add_argument("--remove", action="store_true", help="unregister this app")
     args = parser.parse_args()
-    app_id = create_provider().get_manifest()["id"]
-    if args.remove:
-        print("APP=REMOVED" if app_descriptor.remove(app_id) else "APP=NOT_INSTALLED")
-        raise SystemExit(0)
-    subprocess.run([sys.executable, "-I", "-B", str(PROJECT / "write_manifest.py")], check=True, stdout=subprocess.DEVNULL)
-    target = app_descriptor.install(PROJECT, publisher=args.publisher, permissions=PERMISSIONS)
-    print("APP=REGISTERED|%s|Open PMC and allow it under New apps on this computer." % target)
+    try:
+        if args.remove:
+            app_id = create_provider().get_manifest()["id"]
+            removed = app_descriptor.remove(app_id, project=PROJECT)
+            print("APP=REMOVED" if removed else "APP=NOT_INSTALLED")
+        else:
+            subprocess.run([sys.executable, "-I", "-B", str(PROJECT / "write_manifest.py")],
+                           check=True, stdout=subprocess.DEVNULL)
+            target = app_descriptor.install(PROJECT, publisher=args.publisher, permissions=PERMISSIONS,
+                                            protect_existing=True)
+            print("APP=REGISTERED|%s|Open PMC and allow it under New apps on this computer." % target)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))

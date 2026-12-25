@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import secrets
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -109,16 +110,23 @@ def setting_value(field, raw):
 class Preview:
     """One app session at a time, renewed when it reaches its ten-minute limit."""
 
-    def __init__(self, factory):
+    def __init__(self, factory, *, saved_settings=False):
         self.factory, self.lock, self.runtime = factory, threading.Lock(), None
-        self.restart()
+        # A first preview must not inherit a live data source from an installed app.
+        self._temporary = None if saved_settings else tempfile.TemporaryDirectory(prefix="pmc-preview-")
+        try:
+            self.restart()
+        except BaseException:
+            self.close()
+            raise
 
     def restart(self):
         with self.lock:
             if self.runtime is not None:
                 self.runtime.close()
             self.app, self.session = Watched(self.factory()), None
-            self.runtime = ProviderRuntime(self.app)
+            settings = Path(self._temporary.name) / "settings.json" if self._temporary else None
+            self.runtime = ProviderRuntime(self.app, settings_path=settings)
             self.manifest = self.app.manifest
 
     def change_settings(self, pairs):
@@ -178,7 +186,11 @@ class Preview:
 
     def close(self):
         with self.lock:
-            self.runtime.close()
+            if self.runtime is not None:
+                self.runtime.close()
+                self.runtime = None
+            if self._temporary is not None:
+                self._temporary.cleanup()
 
 
 def page(preview, token):
@@ -192,6 +204,8 @@ def make_server(preview, port=0):
     token = secrets.token_urlsafe(24)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 5
+
         def reply(self, status, content, kind="application/json"):
             payload = content.encode("utf-8")
             self.send_response(status)
@@ -208,7 +222,10 @@ def make_server(preview, port=0):
 
         def local(self):
             """Other websites must not be able to reach this page through the browser."""
-            return self.headers.get("Host") == "127.0.0.1:%d" % self.server.server_address[1]
+            address = "127.0.0.1:%d" % self.server.server_address[1]
+            origins = self.headers.get_all("Origin", [])
+            return (self.headers.get_all("Host", []) == [address]
+                    and (not origins or origins == ["http://" + address]))
 
         def do_GET(self):
             if not self.local() or self.path != "/":
@@ -217,7 +234,10 @@ def make_server(preview, port=0):
 
         def do_POST(self):
             length = self.headers.get("Content-Length", "")
-            if (not self.local() or not length.isdecimal() or int(length) > 4096
+            if (not self.local() or "Transfer-Encoding" in self.headers
+                    or len(self.headers.get_all("Content-Length", [])) != 1
+                    or len(self.headers.get_all("X-Preview-Token", [])) != 1
+                    or len(length) > 4 or not length.isascii() or not length.isdecimal() or int(length) > 4096
                     or not secrets.compare_digest(self.headers.get("X-Preview-Token", "").encode(), token.encode())):
                 self.close_connection = True
                 return self.reply(403, "{}")
@@ -250,9 +270,11 @@ def main(factory):
     parser.add_argument("--no-browser", action="store_true", help="print the address without opening it")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                         help="change one of the app's settings and keep it, as PMC's Settings form would; repeat for more")
+    parser.add_argument("--saved-settings", action="store_true",
+                        help="use installed settings, which can enable live data. --set also uses and saves them")
     args = parser.parse_args()
     try:
-        preview = Preview(factory)
+        preview = Preview(factory, saved_settings=args.saved_settings or bool(args.set))
     except ValidationError as error:
         raise SystemExit("The manifest in provider.py is not valid: %s." % error)
     if args.set:

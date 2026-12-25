@@ -33,6 +33,24 @@ def first_press(manifest):
 
 
 class PreviewTests(unittest.TestCase):
+    def test_default_preview_ignores_saved_live_settings_and_leaves_them_untouched(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, PIXELMUG_DATA_DIR=temp):
+            path = Path(temp) / "settings.json"
+            saved = json.dumps({"format": 1, "values": {"source": "live", "latitude": 2200, "longitude": 200}})
+            path.write_text(saved)
+            with patch("traffic.Live.start", side_effect=AssertionError("unexpected live traffic")):
+                app = preview.Preview(create_provider)
+                try:
+                    for _ in range(2):
+                        self.assertEqual(app.frame()["frame"]["data_classification"], "synthetic")
+                        app.restart()
+                finally:
+                    app.close()
+            self.assertEqual(path.read_text(), saved)
+
     def test_every_control_works_and_a_session_renews_itself(self):
         app = preview.Preview(create_provider)
         self.addCleanup(app.close)
@@ -92,6 +110,8 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(ask("GET", "/provider.py")[0], 404)
         self.assertEqual(ask("POST", "/frame", "{}")[0], 403)
         self.assertEqual(ask("POST", "/frame", "{}", **good, Host="other.example")[0], 403)
+        self.assertEqual(ask("POST", "/frame", "{}", **good, Origin="https://other.example")[0], 403)
+        self.assertEqual(ask("POST", "/frame", "{}", **good, Origin="http://127.0.0.1:%d" % port)[0], 200)
         self.assertEqual(ask("POST", "/press", "not json", **good)[0], 400)
         status, body = ask("POST", "/press", json.dumps(first_press(app.manifest)), **good)
         self.assertEqual((status, len(json.loads(body)["frame"]["content"]["pixels"])), (200, 512))

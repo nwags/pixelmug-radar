@@ -1,6 +1,6 @@
 """Show the voice commands PMC will build for this app, and warn about unclear ones.
 
-Needs no microphone, speech software or network. The rules match PixelMug Companion (PMC) 0.4.3.
+Needs no microphone, speech software or network. This checks labels for common conflicts before installation.
 Whether the speech model knows every word can only be seen on the Mug page in PMC.
 """
 from pathlib import Path

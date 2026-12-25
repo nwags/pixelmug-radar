@@ -16,7 +16,8 @@ from provider_contract import (
     validate_surface,
 )
 
-SESSION_LIMIT_SECONDS = 600.0
+SESSION_LIMIT_SECONDS = 600
+MAX_LIVE_SECONDS = 3600
 IDLE_LIMIT_SECONDS = 5.0
 OPERATION_TIMEOUT_SECONDS = 2.0
 
@@ -62,6 +63,7 @@ class ProviderRuntime:
         self._session_id = None
         self._owner_ip = None
         self._started = None
+        self._session_limit = SESSION_LIMIT_SECONDS
         self._last_activity = None
         self._sequence = 0
         self._observed = -1
@@ -196,7 +198,7 @@ class ProviderRuntime:
     def _expire_locked(self):
         if self._session_id is not None:
             now = self._monotonic()
-            if (now - self._started >= SESSION_LIMIT_SECONDS
+            if (now - self._started >= self._session_limit
                     or now - self._last_activity >= IDLE_LIMIT_SECONDS):
                 self._retire("provider session expired")
 
@@ -230,6 +232,38 @@ class ProviderRuntime:
     def dispatch(self, method, path, body, owner_ip):
         if path == "/v1/settings":
             return self._settings_request(method, body)
+        if path == "/v1/secrets":
+            # Only over the pipe PMC started the app with (D73); the app keeps them in memory only.
+            if owner_ip != "pipe" or method != "POST" or "secrets" not in self.manifest:
+                raise ProviderRefused(404)
+            from provider_contract import validate_secret_values
+            exact_keys(body, ("values",))
+            values = validate_secret_values(body["values"], self.manifest["secrets"])
+            apply = getattr(self.provider, "apply_secrets", None)
+            if apply is not None:
+                if not self._lock.acquire(timeout=1.0):
+                    raise ProviderRefused(409)
+                try:
+                    self._invoke(apply, values)
+                finally:
+                    self._lock.release()
+            return {"set": sorted(name for name, value in values.items() if value is not None)}
+        if path == "/v1/relay":
+            # D80: only over the pipe, only for apps that declare contacts; the key is for this app alone.
+            if owner_ip != "pipe" or method != "POST" or "contacts" not in self.manifest.get("capabilities", []):
+                raise ProviderRefused(404)
+            from provider_contract import validate_relay_values
+            exact_keys(body, ("relay",))
+            values = validate_relay_values(body["relay"])
+            apply = getattr(self.provider, "apply_relay", None)
+            if apply is not None:
+                if not self._lock.acquire(timeout=1.0):
+                    raise ProviderRefused(409)
+                try:
+                    self._invoke(apply, values)
+                finally:
+                    self._lock.release()
+            return {"set": values is not None}
         if method == "GET" and path == "/v1/manifest":
             if self._closed:
                 raise ProviderRefused(503)
@@ -246,16 +280,22 @@ class ProviderRuntime:
                 raise ProviderRefused(503)
             self._expire_locked()
             if path == "/v1/start":
-                exact_keys(body, ("session_id", "surface"))
+                # Only the private pipe can carry an explicit live-app budget.
+                optional = ("live_seconds",) if owner_ip == "pipe" else ()
+                exact_keys(body, ("session_id", "surface"), optional)
+                limit = body.get("live_seconds", SESSION_LIMIT_SECONDS)
+                if type(limit) is not int or not 1 <= limit <= MAX_LIVE_SECONDS:
+                    raise ValidationError("Invalid live session duration")
                 validate_session_id(body["session_id"])
                 validate_surface(body["surface"])
                 if self._session_id is not None:
                     raise ProviderRefused(409)
+                self._session_limit = limit
                 self._session_id = body["session_id"]
                 self._owner_ip = owner_ip
                 self._started = self._last_activity = self._monotonic()
                 try:
-                    self._invoke(self.provider.start, body)
+                    self._invoke(self.provider.start, {key: body[key] for key in ("session_id", "surface")})
                 except ProviderRefused:
                     self._retire("provider start failed")
                     raise
@@ -272,10 +312,18 @@ class ProviderRuntime:
                 event = validate_event(body["event"], self.manifest)
                 handle_motion = getattr(self.provider, "handle_motion", None) if event["name"] == "motion" else None
                 handle_motion = handle_motion if callable(handle_motion) else None
+                handle_pointer = getattr(self.provider, "handle_pointer", None) if event["name"] == "pointer" else None
+                handle_pointer = handle_pointer if callable(handle_pointer) else None
+                handle_speech = getattr(self.provider, "handle_speech", None) if event["name"] == "speech" else None
+                handle_speech = handle_speech if callable(handle_speech) else None
                 try:
                     if handle_motion is not None:
                         data = event["data"]
                         self._invoke(handle_motion, data["x"], data["y"], data["z"])
+                    elif handle_pointer is not None:
+                        self._invoke(handle_pointer, event["data"]["x"], event["data"]["y"])
+                    elif handle_speech is not None:
+                        self._invoke(handle_speech, list(event["data"]["words"]))
                     else:
                         self._invoke(self.provider.handle_event, event)
                 except ProviderRefused:

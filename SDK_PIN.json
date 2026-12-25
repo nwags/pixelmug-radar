@@ -1,33 +1,33 @@
 {
   "schema": "pixelmug.provider-sdk-pin.v1",
   "package": "pixelmug-provider-kit",
-  "version": "0.5.0",
+  "version": "0.11.1",
   "experimental": true,
   "canonical_path": "packages/provider-kit",
   "files": {
     "provider_contract.py": {
-      "sha256": "044861b22f31832bade29c1b44dc13b2a0ff1484b3ff67e80c0a7a8ba27cad02",
-      "size_bytes": 16047
+      "sha256": "8e56bd061cc64118eb4a2240bc9f268ad0cf6216e90b3b79df95edf067f35bf2",
+      "size_bytes": 22081
     },
     "provider_runtime.py": {
-      "sha256": "9877b29cc1e8f77f41015d1a6d1468281a1c4b11e311a4ab6eac08699498fccf",
-      "size_bytes": 11971
+      "sha256": "2c0ae01c1ce256c67a9e51dba2532d8c033401e2bbd03894c05aa71f720cecfa",
+      "size_bytes": 14949
     },
     "provider_server.py": {
       "sha256": "b81f6ead1f34d94a27c7a260d026281573f1ae0f1f0d6723507c9e8993d14abc",
       "size_bytes": 13352
     },
     "provider_pipe.py": {
-      "sha256": "2fd2adc11026de4704c535780c22d8e0d12c6b97f63154356a800b18dd446418",
-      "size_bytes": 3345
+      "sha256": "aa8b77ea83c46f68fc5d00fd4549f992742a15cccbf3c4c5ce08cff094e64ab8",
+      "size_bytes": 3878
     },
     "app_descriptor.py": {
-      "sha256": "457de7d7a6525b7f31ab0f9c1c0918ef296c623d51a56f1f08adca86b2baf67a",
-      "size_bytes": 4311
+      "sha256": "1afc63f4c754adae412f8959b72a59ef2300c54a76675a8a2d79e067ade32849",
+      "size_bytes": 6441
     },
     "provider_settings.py": {
-      "sha256": "dcb4c70fcf74b49707336dc253878950bc32bb00cfee6cfa3de9fd4556703b9a",
-      "size_bytes": 3232
+      "sha256": "8b1dcc97da14908c6543a5aebf207e5e5a9d6a5394ccfd66d1a1fe4544fc7d52",
+      "size_bytes": 3596
     }
   }
 }

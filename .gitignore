@@ -10,3 +10,10 @@ provider-connection.json
 __pycache__/
 .venv/
 *.log
+
+# Local settings, preview output and packaging
+settings.json
+*.zip
+*.p12
+*.pfx
+*.crt

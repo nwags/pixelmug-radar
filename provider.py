@@ -19,7 +19,7 @@ MANIFEST = {
     "schema": "pixelmug.provider.v1",
     "id": "radar.flights",
     "display_name": "Radar flight tracker",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "data_classification": "public",
     "output": {"kind": "rgb888", "width": 32, "height": 16},
     "input_events": ["radar.pick", "radar.nearest", "radar.closer", "radar.wider"],
